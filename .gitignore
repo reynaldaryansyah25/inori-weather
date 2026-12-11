@@ -1,0 +1,12 @@
+node_modules/
+.next/
+.venv/
+__pycache__/
+*.py[cod]
+*.tsbuildinfo
+.env*
+!.env.example
+.aislop/
+.playwright-mcp/
+.ruff_cache/
+.vercel/

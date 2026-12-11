@@ -1,0 +1,16 @@
+import type { NextConfig } from "next";
+
+const config: NextConfig = {
+  devIndicators: false,
+  async rewrites() {
+    const backend = process.env.BACKEND_URL || "http://127.0.0.1:8000";
+    const routes = ["weather", "users"];
+    if (process.env.NODE_ENV === "development") routes.push("demo");
+    return routes.map((group) => ({
+      source: `/api/${group}/:path*`,
+      destination: `${backend}/api/${group}/:path*`,
+    }));
+  },
+};
+
+export default config;
