@@ -20,9 +20,13 @@ class SupabaseAccounts:
             raise HTTPException(503, "Supabase authentication is not configured.")
         headers = {
             "apikey": self.key,
-            "Authorization": f"Bearer {bearer or self.key}",
             "Prefer": "return=representation",
         }
+        if bearer:
+            headers["Authorization"] = f"Bearer {bearer}"
+        elif self.key.count(".") == 2:
+            # Legacy service_role keys also act as JWTs for the Data API.
+            headers["Authorization"] = f"Bearer {self.key}"
         try:
             response = await self.http.request(
                 method, self.url + path, headers=headers, **kwargs

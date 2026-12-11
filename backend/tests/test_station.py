@@ -227,20 +227,23 @@ class SupabaseContract(unittest.IsolatedAsyncioTestCase):
 
         user_id = str(uuid4())
         calls = []
+        server_key = "sb_secret_example"
 
         def handler(request):
             calls.append(request.url.path)
+            self.assertEqual(request.headers["apikey"], server_key)
             if request.url.path == "/auth/v1/user":
                 self.assertEqual(
                     request.headers["authorization"], "Bearer sample-user-token"
                 )
                 return httpx.Response(200, json={"id": user_id})
+            self.assertNotIn("authorization", request.headers)
             self.assertEqual(request.url.params["id"], "eq." + user_id)
             return httpx.Response(200, json=[])
 
         cfg = Config(
             supabase_url="https://station.example",
-            supabase_service_role_key="sample-server-key",
+            supabase_service_role_key=server_key,
         )
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
             with self.assertRaises(HTTPException) as exc:
