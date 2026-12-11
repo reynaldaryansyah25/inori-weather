@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: inori-weather
+    runtime: node
+    rootDir: frontend
+    plan: free
+    region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start -- --hostname 0.0.0.0 --port $PORT
+    healthCheckPath: /login
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: BACKEND_URL
+        value: https://inori-weather-api.onrender.com
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        value: https://ehzzuypvpfvtydiieynx.supabase.co
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: NEXT_PUBLIC_DEMO_SESSION
+        value: "false"

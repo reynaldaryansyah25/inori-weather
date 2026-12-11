@@ -105,16 +105,18 @@ Gunakan branch `main` dari repo privat `reynaldaryansyah25/inori-weather` untuk 
 
 2. **Render.** Pilih **New → Blueprint**, hubungkan repo privat, lalu pilih branch `main`. Konfigurasi di `render.yaml` menjalankan FastAPI dari `backend/` pada paket Free di Singapura. Isi `SUPABASE_URL` dengan Project URL dan `SUPABASE_SERVICE_ROLE_KEY` dengan secret key server dari proyek Supabase. Simpan keduanya di Render. Blueprint sudah memilih `WEATHER_PROVIDER=mock`. Setelah status **Live**, salin URL HTTPS service. Akses tanpa sesi ke `/api/weather/current` harus mengembalikan HTTP 401.
 
-3. **Vercel.** Impor repo yang sama ke tim perusahaan, pilih preset **Next.js**, Root Directory `frontend`, Node.js `22.x`, dan branch produksi `main`. Isi variabel berikut untuk **Production** sebelum deploy. Jika mengubah variabel ini sesudahnya, deploy ulang agar build memakai nilai baru.
+3. **Frontend di Render.** Buat Blueprint kedua dari repo dan branch yang sama. Beri nama `inori-weather-frontend` dan isi **Blueprint Path** dengan `render-frontend.yaml`. Pada ringkasan, pastikan service yang akan dibuat adalah `inori-weather`. Isi `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` dengan publishable key dari proyek Supabase yang sama. Blueprint menjalankan Next.js sebagai Node web service di Singapura dengan health check `/login`. Perubahan konfigurasi frontend memerlukan build dan deploy ulang.
 
-   | Variabel Vercel | Nilai |
+   Untuk deployment Vercel di kemudian hari, impor repo ke tim perusahaan, gunakan preset **Next.js**, Root Directory `frontend`, Node.js `22.x`, dan branch produksi `main`. Isi konfigurasi produksi yang sama.
+
+   | Variabel frontend | Nilai |
    | --- | --- |
    | `BACKEND_URL` | URL HTTPS Render tanpa garis miring terakhir |
    | `NEXT_PUBLIC_SUPABASE_URL` | Project URL Supabase yang sama dengan Render |
    | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publishable key Supabase untuk browser |
    | `NEXT_PUBLIC_DEMO_SESSION` | `false` |
 
-4. **Uji akses tim.** Buka `/login` pada domain produksi Vercel dan masuk sebagai administrator. Buat akun **Viewer** aktif di **User management**. Di jendela privat, masuk dengan akun Viewer dan periksa dashboard bertanda **DEMO DATA** serta grafik **Historical data**. Setelah logout, dashboard harus meminta login kembali. Kredensial Ecowitt dapat tetap kosong selama simulasi.
+4. **Uji akses tim.** Buka `/login` pada domain frontend dan masuk sebagai administrator. Buat akun **Viewer** aktif di **User management**. Di jendela privat, masuk dengan akun Viewer dan periksa dashboard bertanda **DEMO DATA** serta grafik **Historical data**. Setelah logout, dashboard harus meminta login kembali. Kredensial Ecowitt dapat tetap kosong selama simulasi.
 
 Referensi penyedia layanan tersedia di [Render Blueprints](https://render.com/docs/blueprint-spec), [Vercel monorepos](https://vercel.com/docs/monorepos), dan [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys).
 
