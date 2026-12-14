@@ -1,95 +1,218 @@
+from datetime import timedelta
+from hashlib import sha256
+from secrets import token_urlsafe
 from uuid import UUID
 
-import httpx
 from fastapi import HTTPException
+from psycopg import AsyncConnection, sql
+from psycopg.errors import UniqueViolation
+from psycopg.rows import DictRow
+from psycopg_pool import AsyncConnectionPool
+from pwdlib import PasswordHash
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from .config import Config
-from .models import NewUser, Profile
+from .models import Login, NewUser, Profile
+
+PASSWORDS = PasswordHash.recommended()
+DUMMY_HASH = PASSWORDS.hash(token_urlsafe(32))
+SESSION_COOKIE = "inori_session"
+PROFILE_COLUMNS = sql.SQL(
+    "id, email, full_name, role, is_active, timezone, units, language"
+)
+LOCK_ADMIN_CHANGES = (
+    "SELECT pg_advisory_xact_lock(hashtext('inori.active_administrator'))"
+)
 
 
-class SupabaseAccounts:
-    def __init__(self, config: Config, http: httpx.AsyncClient):
-        self.url = config.supabase_url.rstrip("/")
-        self.key = config.supabase_service_role_key.get_secret_value()
-        self.http = http
+def token_digest(token: str) -> bytes:
+    return sha256(token.encode()).digest()
 
-    async def request(
-        self, method: str, path: str, *, bearer: str | None = None, **kwargs
-    ):
-        if not self.url.startswith("https://") or not self.key:
-            raise HTTPException(503, "Supabase authentication is not configured.")
-        headers = {
-            "apikey": self.key,
-            "Prefer": "return=representation",
-        }
-        if bearer:
-            headers["Authorization"] = f"Bearer {bearer}"
-        elif self.key.count(".") == 2:
-            # Legacy service_role keys also act as JWTs for the Data API.
-            headers["Authorization"] = f"Bearer {self.key}"
-        try:
-            response = await self.http.request(
-                method, self.url + path, headers=headers, **kwargs
+
+class PostgresAccounts:
+    def __init__(self, pool: AsyncConnectionPool, config: Config):
+        self.pool = pool
+        self.config = config
+
+    async def bootstrap(self) -> None:
+        async with self.pool.connection() as conn:
+            # Serialize first startup when two containers share the database.
+            await conn.execute(LOCK_ADMIN_CHANGES)
+            cursor = await conn.execute(
+                "SELECT id FROM station_users WHERE role = 'admin' AND is_active LIMIT 1"
             )
-            if response.status_code in (401, 403) and bearer:
-                raise HTTPException(401, "Session expired. Sign in again.")
-            if response.status_code in (409, 422) and path == "/auth/v1/admin/users":
-                raise HTTPException(
-                    409, "Account could not be created. Check the email and password."
+            if await cursor.fetchone():
+                return
+            try:
+                admin = NewUser(
+                    email=self.config.bootstrap_admin_email,
+                    password=self.config.bootstrap_admin_password,
+                    full_name="Administrator",
+                    role="admin",
                 )
-            response.raise_for_status()
-            return response.json()
-        except (httpx.HTTPError, ValueError):
-            raise HTTPException(
-                502, "Account service is temporarily unavailable."
-            ) from None
+            except ValidationError:
+                raise RuntimeError(
+                    "Configure a valid bootstrap admin email and password."
+                ) from None
+            password_hash = await run_in_threadpool(
+                PASSWORDS.hash, admin.password.get_secret_value()
+            )
+            try:
+                await conn.execute(
+                    "INSERT INTO station_users (email, password_hash, full_name, role) "
+                    "VALUES (%s, %s, %s, 'admin')",
+                    (admin.email.lower(), password_hash, admin.full_name),
+                )
+            except UniqueViolation:
+                raise RuntimeError(
+                    "The bootstrap email belongs to an existing account."
+                ) from None
 
-    async def profile(self, user_id: UUID) -> Profile:
-        rows = await self.request(
-            "GET", "/rest/v1/profiles", params={"id": f"eq.{user_id}"}
+    async def sign_in(
+        self, credentials: Login, previous_token: str | None
+    ) -> tuple[Profile, str]:
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                sql.SQL(
+                    "SELECT {}, password_hash, failed_logins, "
+                    "login_window_at > now() - interval '15 minutes' AS recent "
+                    "FROM station_users WHERE email = %s FOR UPDATE"
+                ).format(PROFILE_COLUMNS),
+                (credentials.email.lower(),),
+            )
+            row = await cursor.fetchone()
+            profile, token = await self._check_login(
+                conn, row, credentials, previous_token
+            )
+        if profile is None or token is None:
+            raise HTTPException(401, "Invalid email or password.")
+        return profile, token
+
+    async def _check_login(
+        self,
+        conn: AsyncConnection[DictRow],
+        row: DictRow | None,
+        credentials: Login,
+        previous_token: str | None,
+    ) -> tuple[Profile | None, str | None]:
+        if row and row["recent"] and row["failed_logins"] >= 5:
+            return None, None
+        verified = await run_in_threadpool(
+            PASSWORDS.verify,
+            credentials.password.get_secret_value(),
+            row["password_hash"] if row else DUMMY_HASH,
         )
-        if not rows:
-            raise HTTPException(403, "A company profile is required.")
-        return Profile.model_validate(rows[0])
+        if not row or not row["is_active"]:
+            return None, None
+        if not verified:
+            await conn.execute(
+                "UPDATE station_users SET failed_logins = %s, "
+                "login_window_at = CASE WHEN %s THEN login_window_at ELSE now() END "
+                "WHERE id = %s",
+                (
+                    row["failed_logins"] + 1 if row["recent"] else 1,
+                    bool(row["recent"]),
+                    row["id"],
+                ),
+            )
+            return None, None
+
+        token = token_urlsafe(32)
+        await conn.execute(
+            "UPDATE station_users SET failed_logins = 0, login_window_at = NULL WHERE id = %s",
+            (row["id"],),
+        )
+        await conn.execute("DELETE FROM station_sessions WHERE expires_at <= now()")
+        if previous_token:
+            await conn.execute(
+                "DELETE FROM station_sessions WHERE token_digest = %s",
+                (token_digest(previous_token),),
+            )
+        await conn.execute(
+            "INSERT INTO station_sessions (token_digest, user_id, expires_at) VALUES (%s, %s, now() + %s)",
+            (
+                token_digest(token),
+                row["id"],
+                timedelta(hours=self.config.session_hours),
+            ),
+        )
+        return Profile.model_validate(row), token
 
     async def identify(self, token: str) -> Profile:
-        user = await self.request("GET", "/auth/v1/user", bearer=token)
-        return await self.profile(UUID(user["id"]))
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                sql.SQL(
+                    "SELECT {} FROM station_users "
+                    "WHERE id = (SELECT user_id FROM station_sessions "
+                    "WHERE token_digest = %s AND expires_at > now())"
+                ).format(PROFILE_COLUMNS),
+                (token_digest(token),),
+            )
+            row = await cursor.fetchone()
+        if row is None:
+            raise HTTPException(401, "Session expired. Sign in again.")
+        return Profile.model_validate(row)
+
+    async def sign_out(self, token: str) -> None:
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "DELETE FROM station_sessions WHERE token_digest = %s",
+                (token_digest(token),),
+            )
 
     async def list_users(self) -> list[Profile]:
-        result = []
-        while True:
-            rows = await self.request(
-                "GET",
-                "/rest/v1/profiles",
-                params={
-                    "order": "created_at.asc,id.asc",
-                    "limit": "100",
-                    "offset": str(len(result)),
-                },
+        async with self.pool.connection() as conn:
+            cursor = await conn.execute(
+                sql.SQL("SELECT {} FROM station_users ORDER BY created_at, id").format(
+                    PROFILE_COLUMNS
+                )
             )
-            result.extend(Profile.model_validate(row) for row in rows)
-            if len(rows) < 100:
-                return result
+            return [Profile.model_validate(row) for row in await cursor.fetchall()]
 
     async def create(self, user: NewUser) -> Profile:
-        row = await self.request(
-            "POST",
-            "/auth/v1/admin/users",
-            json={
-                "email": user.email,
-                "password": user.password.get_secret_value(),
-                "email_confirm": True,
-                "user_metadata": {"full_name": user.full_name},
-                "app_metadata": {"station_role": user.role, "station_active": True},
-            },
+        password_hash = await run_in_threadpool(
+            PASSWORDS.hash, user.password.get_secret_value()
         )
-        return await self.profile(UUID(row["id"]))
+        try:
+            async with self.pool.connection() as conn:
+                cursor = await conn.execute(
+                    sql.SQL(
+                        "INSERT INTO station_users (email, password_hash, full_name, role) "
+                        "VALUES (%s, %s, %s, %s) RETURNING {}"
+                    ).format(PROFILE_COLUMNS),
+                    (user.email.lower(), password_hash, user.full_name, user.role),
+                )
+                return Profile.model_validate(await cursor.fetchone())
+        except UniqueViolation:
+            raise HTTPException(
+                409, "An account with this email already exists."
+            ) from None
 
     async def update(self, user_id: UUID, changes: dict) -> Profile:
-        rows = await self.request(
-            "PATCH", "/rest/v1/profiles", params={"id": f"eq.{user_id}"}, json=changes
+        assignments = sql.SQL(", ").join(
+            sql.SQL("{} = %s").format(sql.Identifier(field)) for field in changes
         )
-        if not rows:
-            raise HTTPException(404, "Account not found.")
-        return Profile.model_validate(rows[0])
+        async with self.pool.connection() as conn:
+            if "role" in changes or "is_active" in changes:
+                await conn.execute(LOCK_ADMIN_CHANGES)
+            cursor = await conn.execute(
+                sql.SQL(
+                    "UPDATE station_users SET {} WHERE id = %s RETURNING {}"
+                ).format(assignments, PROFILE_COLUMNS),
+                (*changes.values(), user_id),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                raise HTTPException(404, "Account not found.")
+            if "role" in changes or "is_active" in changes:
+                cursor = await conn.execute(
+                    "SELECT id FROM station_users WHERE role = 'admin' AND is_active LIMIT 1"
+                )
+                if not await cursor.fetchone():
+                    raise HTTPException(409, "Keep at least one active administrator.")
+                if not row["is_active"]:
+                    await conn.execute(
+                        "DELETE FROM station_sessions WHERE user_id = %s", (user_id,)
+                    )
+            return Profile.model_validate(row)

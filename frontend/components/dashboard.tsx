@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { Current, History, Metric } from "@/lib/models";
+import { translateError } from "@/lib/i18n";
 import {
   average,
   clock,
@@ -22,7 +23,7 @@ import {
   stationDayStart,
   zoneLabels,
 } from "@/lib/metrics";
-import { useResource } from "@/lib/use-resource";
+import { useWeatherHistory } from "@/lib/use-resource";
 import { useWallClock } from "@/lib/use-wall-clock";
 import { useWorkspace } from "./session";
 import { PageHeading } from "./brand";
@@ -46,6 +47,7 @@ function Sensor({
   selected: Metric;
   children: React.ReactNode;
 }) {
+  const { t } = useWorkspace();
   return (
     <article className={"sensor" + (metric === selected ? " selected" : "")}>
       <header className="sensor-head">
@@ -54,7 +56,7 @@ function Sensor({
         <span className="channel">{channel}</span>
         <button
           className="chart-link"
-          aria-label={"Show " + title.toLowerCase() + " history"}
+          aria-label={t("showHistory", { label: title })}
           onClick={() => onSelect(metric)}
         >
           <ChartNoAxesCombined size={15} />
@@ -96,9 +98,9 @@ function Measure({
   label: string;
   dayStart?: number;
 }) {
-  const { snapshot, profile } = useWorkspace();
+  const { snapshot, profile, t } = useWorkspace();
   const observation = snapshot?.reading;
-  const format = display(key, profile.units);
+  const format = display(key, profile.units, profile.language);
   const time = observation?.measured_at[key];
   const value =
     dayStart == null || (time != null && stationDayStart(time) === dayStart)
@@ -112,9 +114,9 @@ function Measure({
     <div
       title={
         time
-          ? date(time, profile.timezone) +
+          ? date(time, profile.timezone, true, profile.language) +
             " " +
-            clock(time, profile.timezone) +
+            clock(time, profile.timezone, false, profile.language) +
             " " +
             zoneLabels[profile.timezone]
           : undefined
@@ -122,7 +124,7 @@ function Measure({
     >
       <div className="metric-label">
         {label}
-        {delayed ? <span className="stale"> · Stale</span> : null}
+        {delayed ? <span className="stale"> · {t("stale")}</span> : null}
       </div>
       <div className="measure">
         <span className="value">{format.format(value)}</span>
@@ -132,7 +134,7 @@ function Measure({
   );
 }
 function ObservationHeading() {
-  const { profile, snapshot, weatherError } = useWorkspace();
+  const { profile, snapshot, weatherError, t } = useWorkspace();
   const observation = snapshot?.reading;
   const status = snapshot?.status;
   const now = useWallClock();
@@ -144,36 +146,36 @@ function ObservationHeading() {
       (age != null && status && age > Math.max(600, status.poll_seconds * 3)));
   return (
     <PageHeading
-      eyebrow="Station 01 / Surface observations"
-      title="Weather overview"
-      subtitle="PT Inori Asa Karya · Outdoor and indoor conditions"
+      eyebrow={t("observationsHeading")}
+      title={t("weatherOverview")}
+      subtitle={t("weatherSubtitle")}
     >
       <div className="observation">
         <div className={"freshness" + (stale ? " stale" : "")}>
           <span className="dot" />
-          {stale
-            ? "Stale observation"
+          {t(stale
+            ? "staleObservation"
             : status?.state === "fresh"
-              ? "Current observation"
+              ? "currentObservation"
               : status || weatherError
-                ? "No observation"
-                : "Connecting…"}
+                ? "noObservation"
+                : "connecting")}
         </div>
         {observation && (
           <>
             <div>
-              {stale ? "Last observed" : "Observed"}{" "}
+              {t(stale ? "lastObserved" : "observed")}{" "}
               <time dateTime={new Date(observation.at * 1000).toISOString()}>
-                {clock(observation.at, profile.timezone)} {zoneLabels[profile.timezone]}
+                {clock(observation.at, profile.timezone, true, profile.language)} {zoneLabels[profile.timezone]}
               </time>
               {age != null && (
                 <span className={stale ? "observation-age stale" : "observation-age"}>
                   {" "}
-                  · {observationAge(age)}
+                  · {observationAge(age, profile.language)}
                 </span>
               )}
             </div>
-            <div>{date(observation.at, profile.timezone)}</div>
+            <div>{date(observation.at, profile.timezone, true, profile.language)}</div>
           </>
         )}
       </div>
@@ -181,58 +183,59 @@ function ObservationHeading() {
   );
 }
 function RainfallReadings({ week }: { week?: History }) {
-  const { snapshot, profile } = useWorkspace();
+  const { snapshot, profile, t } = useWorkspace();
   const today = useWallClock(stationDayStart);
   const days = today == null ? [] : dailyRain(today, week, snapshot?.reading);
   const recorded = numeric(days.map((day) => day.value));
-  const format = display("rain", profile.units);
+  const format = display("rain", profile.units, profile.language);
   const total = recorded.length === 7 ? recorded.reduce((sum, v) => sum + v, 0) : null;
   return (
     <>
       <div className="rain-mid">
-        <Measure metric="rain" label="Today · WIB" dayStart={today ?? undefined} />
-        <Measure metric="rate" label="Rain rate" />
+        <Measure metric="rain" label={t("today") + " · WIB"} dayStart={today ?? undefined} />
+        <Measure metric="rate" label={t("rate")} />
       </div>
       <RainChart days={days} units={profile.units} />
       <Foot
-        label="7-day observed total"
+        label={t("rainTotal")}
         value={total == null ? "—" : format.format(total) + " " + format.unit}
       />
     </>
   );
 }
 const uvColors = [
-  "var(--green)",
-  "var(--green)",
-  "var(--amber)",
-  "var(--amber)",
-  "var(--amber)",
-  "var(--orange)",
-  "var(--orange)",
-  "var(--red)",
-  "var(--red)",
-  "var(--red)",
-  "var(--purple)",
+  "var(--success)",
+  "var(--success)",
+  "var(--chart-solar)",
+  "var(--chart-solar)",
+  "var(--chart-solar)",
+  "var(--uv-high)",
+  "var(--uv-high)",
+  "var(--danger)",
+  "var(--danger)",
+  "var(--danger)",
+  "var(--uv-extreme)",
 ];
 function SolarReadings({ uv }: { uv?: number | null }) {
+  const { t } = useWorkspace();
   return (
     <>
       <div className="solar-main">
-        <Measure metric="solar" label="Solar irradiance" />
+        <Measure metric="solar" label={t("solar")} />
         <div>
-          <Measure metric="uv" label="UV index" />
+          <Measure metric="uv" label={t("uv")} />
           <span className="uv-label">
             {uv == null
               ? "—"
-              : uv < 3
-                ? "Low"
+              : t(uv < 3
+                ? "low"
                 : uv < 6
-                  ? "Moderate"
+                  ? "moderate"
                   : uv < 8
-                    ? "High"
+                    ? "high"
                     : uv < 11
-                      ? "Very high"
-                      : "Extreme"}
+                      ? "veryHigh"
+                      : "extreme")}
           </span>
         </div>
       </div>
@@ -248,32 +251,35 @@ function SolarReadings({ uv }: { uv?: number | null }) {
         ))}
       </div>
       <div className="spark-caption">
-        <span>Low</span>
-        <span>Extreme</span>
+        <span>{t("low")}</span>
+        <span>{t("extreme")}</span>
       </div>
     </>
   );
 }
 export function Dashboard() {
-  const { snapshot, weatherError, revision, profile } = useWorkspace();
-  const day = useResource<History>("/weather/history?period=24h", revision, 60000);
-  const week = useResource<History>("/weather/history?period=7d", revision, 60000);
+  const { snapshot, weatherError, profile, t } = useWorkspace();
+  const day = useWeatherHistory("24h", snapshot?.history_revision);
+  const week = useWeatherHistory("7d");
   const [metric, setMetric] = useState<Metric>("temperature");
   const observation = snapshot?.reading;
   const values = observation?.values ?? {};
-  const series = (key: Metric) => day?.value?.rows.map((row) => row.values[key]) ?? [];
-  const format = (key: Metric) => display(key, profile.units);
-  const unit = (key: Metric, value: number | null | undefined) =>
-    value == null ? "—" : format(key).format(value) + " " + format(key).unit;
+  const rows = day?.value?.rows ?? [];
+  const series = (key: Metric) => numeric(rows.map((row) => row.values[key]));
+  function unit(key: Metric, value: number | null | undefined) {
+    if (value == null) return "—";
+    const format = display(key, profile.units, profile.language);
+    return format.format(value) + " " + format.unit;
+  }
   function trend(key: Metric, label: string) {
-    const points = series(key),
-      arr = numeric(points);
-    const range = arr.length
-      ? format(key).format(Math.min(...arr)) + "–" + unit(key, Math.max(...arr))
+    const points = series(key);
+    const format = display(key, profile.units, profile.language);
+    const range = points.length
+      ? format.format(Math.min(...points)) + "–" + format.format(Math.max(...points)) + " " + format.unit
       : "—";
     return (
       <>
-        <Spark values={points} color={`var(${metrics[key].colorToken})`} label={label} />
+        <Spark rows={rows} metric={key} label={label} />
         <div className="spark-caption">
           <span>{label}</span>
           <span>{range}</span>
@@ -282,7 +288,7 @@ export function Dashboard() {
     );
   }
   const peaks = (key: Metric) => {
-    const points = numeric(series(key));
+    const points = series(key);
     return points.length ? Math.max(...points) : null;
   };
   const common = {
@@ -295,7 +301,10 @@ export function Dashboard() {
   const pressureAt = observation?.measured_at.pressure;
   const before = pressureAt
     ? day?.value?.rows.findLast(
-        (row) => row.at <= pressureAt - 10800 && row.at > pressureAt - 10800 - 600,
+        (row) =>
+          row.values.pressure != null &&
+          row.at <= pressureAt - 10800 &&
+          row.at > pressureAt - 10800 - 600,
       )?.values.pressure
     : null;
   const change = values.pressure != null && before != null ? values.pressure - before : null;
@@ -307,79 +316,81 @@ export function Dashboard() {
       <ObservationHeading />
       {(weatherError || status?.message || week?.error) && (
         <p className="inline-error" role="alert">
-          {[weatherError, status?.message, week?.error].filter(Boolean).join(" · ")}
+          {[weatherError, status?.message, week?.error]
+            .flatMap((message) => message ? [translateError(message, t)] : [])
+            .join(" · ")}
         </p>
       )}
       {status?.state === "empty" && (
         <p className="notice" role="status">
-          Waiting for the first station observation.
+          {t("firstObservation")}
         </p>
       )}
       <div className="primary-readings">
         <Sensor
           {...common}
-          title="Outdoor conditions"
+          title={t("outdoor")}
           icon={Thermometer}
           channel="WS69"
           metric="temperature"
         >
           <div className="split-measures">
-            <Measure metric="temperature" label="Temperature" />
-            <Measure metric="humidity" label="Humidity" />
+            <Measure metric="temperature" label={t("airTemperature")} />
+            <Measure metric="humidity" label={t("airHumidity")} />
           </div>
-          {trend("temperature", "Temperature / 24 h")}
-          <Foot label="Dew point" value={unit("dew", values.dew)} />
+          {trend("temperature", t("temperatureTrend"))}
+          <Foot label={t("dew")} value={unit("dew", values.dew)} />
         </Sensor>
-        <Sensor {...common} title="Wind" icon={Wind} channel="WS69" metric="wind">
+        <Sensor {...common} title={t("windPanel")} icon={Wind} channel="WS69" metric="wind">
           <div className="wind-main">
             <div>
-              <Measure metric="wind" label="Wind speed" />
+              <Measure metric="wind" label={t("wind")} />
               <div className="wind-gust">
-                <Measure metric="gust" label="Wind gust" />
+                <Measure metric="gust" label={t("gust")} />
               </div>
             </div>
             <Compass degrees={direction} />
           </div>
-          <Foot label="24 h peak gust" value={unit("gust", peaks("gust"))} />
+          <Foot label={t("peakGust")} value={unit("gust", peaks("gust"))} />
         </Sensor>
       </div>
       <div className="secondary-readings">
-        <Sensor {...common} title="Rainfall" icon={CloudRain} channel="WS69" metric="rain">
+        <Sensor {...common} title={t("rainfallPanel")} icon={CloudRain} channel="WS69" metric="rain">
           <RainfallReadings week={week?.value} />
         </Sensor>
-        <Sensor {...common} title="Indoor conditions" icon={House} channel="GW1100" metric="indoor">
+        <Sensor {...common} title={t("indoorConditions")} icon={House} channel="GW1100" metric="indoor">
           <div className="split-measures">
-            <Measure metric="indoor" label="Temperature" />
-            <Measure metric="indoorHumidity" label="Humidity" />
+            <Measure metric="indoor" label={t("airTemperature")} />
+            <Measure metric="indoorHumidity" label={t("airHumidity")} />
           </div>
-          {trend("indoor", "Temperature / 24 h")}
-          <Foot label="24 h average" value={unit("indoor", average(numeric(series("indoor"))))} />
+          {trend("indoor", t("temperatureTrend"))}
+          <Foot label={t("indoorAverage")} value={unit("indoor", average(series("indoor")))} />
         </Sensor>
         <Sensor
           {...common}
-          title="Atmospheric pressure"
+          title={t("pressurePanel")}
           icon={Gauge}
           channel="GW1100"
           metric="pressure"
         >
-          <Measure metric="pressure" label="Relative pressure" />
+          <Measure metric="pressure" label={t("pressure")} />
           <div className="pressure-secondary">
-            Absolute <strong>{unit("absolute", values.absolute)}</strong>
+            {t("absoluteShort")} <strong>{unit("absolute", values.absolute)}</strong>
           </div>
-          {trend("pressure", "Relative pressure / 24 h")}
+          {trend("pressure", t("relativeTrend"))}
           <Foot
-            label="3 h change"
+            label={t("pressureChange")}
             value={(change != null && change > 0 ? "+" : "") + unit("pressure", change)}
           />
         </Sensor>
-        <Sensor {...common} title="Solar radiation & UV" icon={Sun} channel="WS69" metric="solar">
+        <Sensor {...common} title={t("solarPanel")} icon={Sun} channel="WS69" metric="solar">
           <SolarReadings uv={values.uv} />
           <Spark
-            values={series("solar")}
-            color={`var(${metrics.solar.colorToken})`}
-            label="Solar irradiance, last 24 hours"
+            rows={rows}
+            metric="solar"
+            label={t("solarTrend")}
           />
-          <Foot label="24 h peak irradiance" value={unit("solar", peaks("solar"))} />
+          <Foot label={t("peakSolar")} value={unit("solar", peaks("solar"))} />
         </Sensor>
       </div>
       <HistoryPanel

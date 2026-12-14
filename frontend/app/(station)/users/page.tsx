@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { api, errorMessage } from "@/lib/client";
+import { locales, translateError } from "@/lib/i18n";
 import type { Profile } from "@/lib/models";
 import { useResource } from "@/lib/use-resource";
 import { PageHeading } from "@/components/brand";
@@ -16,6 +17,7 @@ function UserDialog({
   close: () => void;
   saved: () => void;
 }) {
+  const { t } = useWorkspace();
   const dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -55,11 +57,11 @@ function UserDialog({
     >
       <form onSubmit={submit}>
         <div className="dialog-head">
-          <h2 id="dialog-title">{user ? "Edit access" : "Add user"}</h2>
+          <h2 id="dialog-title">{t(user ? "editAccess" : "addUser")}</h2>
           <button
             className="chart-link"
             type="button"
-            aria-label="Close"
+            aria-label={t("close")}
             disabled={busy}
             onClick={close}
           >
@@ -73,54 +75,54 @@ function UserDialog({
         ) : (
           <>
             <label className="field">
-              Full name
+              {t("fullName")}
               <input name="full_name" maxLength={100} required />
             </label>
             <label className="field">
-              Email address
+              {t("emailAddress")}
               <input name="email" type="email" required />
             </label>
             <label className="field">
-              Initial password
+              {t("initialPassword")}
               <input
                 name="password"
                 type="password"
                 autoComplete="new-password"
                 required
-                minLength={10}
+                minLength={12}
                 maxLength={128}
               />
-              <small>10–128 characters</small>
+              <small>{t("passwordHint")}</small>
             </label>
           </>
         )}
         <label className="field">
-          Role
+          {t("role")}
           <select name="role" defaultValue={user?.role || "viewer"}>
-            <option value="viewer">Viewer</option>
-            <option value="admin">Administrator</option>
+            <option value="viewer">{t("viewer")}</option>
+            <option value="admin">{t("admin")}</option>
           </select>
         </label>
         {user && (
           <label className="field">
-            Account status
+            {t("accountStatus")}
             <select name="status" defaultValue={user.is_active ? "active" : "inactive"}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
+              <option value="active">{t("active")}</option>
+              <option value="inactive">{t("inactive")}</option>
             </select>
           </label>
         )}
         {error && (
           <p className="error" role="alert">
-            {error}
+            {translateError(error, t)}
           </p>
         )}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={close} disabled={busy}>
-            Cancel
+            {t("cancel")}
           </button>
           <button className="btn primary" disabled={busy}>
-            {busy ? "Saving…" : user ? "Save changes" : "Create account"}
+            {t(busy ? "saving" : user ? "saveChanges" : "createAccount")}
           </button>
         </div>
       </form>
@@ -128,44 +130,45 @@ function UserDialog({
   );
 }
 export default function UsersPage() {
-  const { profile } = useWorkspace();
+  const { profile, t } = useWorkspace();
   const [revision, reload] = useState(0);
   const response = useResource<Profile[]>(profile.role === "admin" ? "/users" : null, revision);
   const [search, setSearch] = useState("");
   const [editing, edit] = useState<"new" | Profile | null>(null);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<"accountCreated" | "accessUpdated" | null>(null);
   if (profile.role !== "admin")
     return (
       <PageHeading
-        eyebrow="Administration / Access control"
-        title="Access restricted"
-        subtitle="Administrator access is required to manage accounts."
+        eyebrow={t("accessControl")}
+        title={t("accessRestricted")}
+        subtitle={t("adminRequired")}
       />
     );
   const users = response?.value,
     active = users?.filter((u) => u.is_active).length;
+  const locale = locales[profile.language];
+  const query = search.trim().toLocaleLowerCase(locale);
   const rows = users?.filter((u) =>
-    (u.full_name + " " + u.email + " " + u.role)
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
+    [u.full_name, u.email, u.role, t(u.role)]
+      .some((value) => value.toLocaleLowerCase(locale).includes(query)),
   );
   return (
     <>
       <PageHeading
-        eyebrow="Administration / Access control"
-        title="User management"
-        subtitle="Station access for Inori staff and external partners."
+        eyebrow={t("accessControl")}
+        title={t("userManagement")}
+        subtitle={t("usersSubtitle")}
       >
         <button className="btn primary" onClick={() => edit("new")}>
           <Plus size={15} />
-          Add user
+          {t("addUser")}
         </button>
       </PageHeading>
       <div className="summary-strip">
         {[
-          ["Total users", users?.length],
-          ["Active", active],
-          ["Inactive", users && active != null ? users.length - active : null],
+          [t("totalUsers"), users?.length],
+          [t("active"), active],
+          [t("inactive"), users && active != null ? users.length - active : null],
         ].map(([label, n]) => (
           <div className="panel summary-cell" key={label}>
             <span>{label}</span>
@@ -175,12 +178,12 @@ export default function UsersPage() {
       </div>
       <section className="panel table-panel">
         <div className="table-header">
-          <h2>Users</h2>
+          <h2>{t("users")}</h2>
           <label className="search">
             <Search size={14} />
             <input
-              aria-label="Search users"
-              placeholder="Search users"
+              aria-label={t("searchUsers")}
+              placeholder={t("searchUsers")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -188,9 +191,9 @@ export default function UsersPage() {
         </div>
         {response?.error && (
           <p className="inline-error" role="alert">
-            {response.error}{" "}
+            {translateError(response.error, t)}{" "}
             <button className="btn" onClick={() => reload((v) => v + 1)}>
-              Retry
+              {t("retry")}
             </button>
           </p>
         )}
@@ -198,10 +201,10 @@ export default function UsersPage() {
           <table>
             <thead>
               <tr>
-                <th>Name / email</th>
-                <th>Role</th>
-                <th>Status</th>
-                <th>Access</th>
+                <th>{t("nameEmail")}</th>
+                <th>{t("role")}</th>
+                <th>{t("status")}</th>
+                <th>{t("access")}</th>
               </tr>
             </thead>
             <tbody>
@@ -211,11 +214,11 @@ export default function UsersPage() {
                     <b>{user.full_name}</b>
                     <small>{user.email}</small>
                   </td>
-                  <td>{user.role === "admin" ? "Administrator" : "Viewer"}</td>
+                  <td>{t(user.role)}</td>
                   <td>
                     <span className={"status-text" + (user.is_active ? "" : " inactive")}>
                       <i className="dot" />
-                      {user.is_active ? "Active" : "Inactive"}
+                      {t(user.is_active ? "active" : "inactive")}
                     </span>
                   </td>
                   <td>
@@ -224,7 +227,7 @@ export default function UsersPage() {
                       disabled={user.id === profile.id}
                       onClick={() => edit(user)}
                     >
-                      Edit
+                      {t("edit")}
                     </button>
                   </td>
                 </tr>
@@ -234,17 +237,17 @@ export default function UsersPage() {
         </div>
         {!rows?.length && (
           <p className="table-meta">
-            {users
-              ? "No matching users."
+            {t(users
+              ? "noMatchingUsers"
               : response?.error
-                ? "Users unavailable."
-                : "Loading users…"}
+                ? "usersUnavailable"
+                : "loadingUsers")}
           </p>
         )}
       </section>
       {notice && (
         <p role="status" className="saved">
-          {notice}
+          {t(notice)}
         </p>
       )}
       {editing && (
@@ -252,7 +255,7 @@ export default function UsersPage() {
           user={editing === "new" ? undefined : editing}
           close={() => edit(null)}
           saved={() => {
-            setNotice(editing === "new" ? "Account created." : "Access updated.");
+            setNotice(editing === "new" ? "accountCreated" : "accessUpdated");
             edit(null);
             reload((v) => v + 1);
           }}

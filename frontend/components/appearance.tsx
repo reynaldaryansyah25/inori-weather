@@ -1,7 +1,9 @@
 "use client";
 
 import { createContext, useContext, useState } from "react";
-import { Moon, Sun } from "lucide-react";
+import { Lightbulb } from "lucide-react";
+import { translator } from "@/lib/i18n";
+import type { Language } from "@/lib/models";
 
 type Theme = "light" | "dark";
 const Appearance = createContext<{ theme: Theme; select: (theme: Theme) => void } | null>(null);
@@ -28,18 +30,16 @@ export function useAppearance() {
   return appearance;
 }
 
-export function AppearanceSwitch() {
+export function ThemeToggle({ language = "en" }: { language?: Language }) {
   const { theme, select } = useAppearance();
+  const next = theme === "light" ? "dark" : "light";
+  const label = translator(language)(next === "dark" ? "switchDark" : "switchLight");
   return (
-    <div className="appearance-switch" role="group" aria-label="Display theme">
-      <button type="button" aria-pressed={theme === "light"} onClick={() => select("light")}>
-        <Sun size={14} />
-        Light
+    <span className="theme-control">
+      <button type="button" className="theme-toggle" aria-label={label} onClick={() => select(next)}>
+        <Lightbulb size={20} aria-hidden="true" />
       </button>
-      <button type="button" aria-pressed={theme === "dark"} onClick={() => select("dark")}>
-        <Moon size={14} />
-        Dark
-      </button>
-    </div>
+      <span className="theme-tooltip" aria-hidden="true">{label}</span>
+    </span>
   );
 }

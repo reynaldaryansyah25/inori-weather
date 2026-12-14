@@ -1,0 +1,70 @@
+name: inori-weather-local
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: inori_weather
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/migrations/02-user-language.sql:/docker-entrypoint-initdb.d/02-user-language.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "inori_weather"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  backend:
+    build: ./backend
+    environment:
+      ECOWITT_APPLICATION_KEY: ${ECOWITT_APPLICATION_KEY:?Set ECOWITT_APPLICATION_KEY in .env}
+      ECOWITT_API_KEY: ${ECOWITT_API_KEY:?Set ECOWITT_API_KEY in .env}
+      ECOWITT_MAC: ${ECOWITT_MAC:?Set ECOWITT_MAC in .env}
+      ECOWITT_BASE_URL: ${ECOWITT_BASE_URL:-https://api.ecowitt.net/api/v3}
+      ECOWITT_POLL_INTERVAL: ${ECOWITT_POLL_INTERVAL:-5}
+      DATABASE_PASSWORD: ${POSTGRES_APP_PASSWORD:?Set POSTGRES_APP_PASSWORD in .env}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      SESSION_HOURS: ${SESSION_HOURS:-12}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_URL: http://backend:8000
+    ports:
+      - "127.0.0.1:${INORI_PORT:-3100}:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/login').then(async (response) => {
+            await response.arrayBuffer();
+            if (!response.ok) process.exitCode = 1;
+          }).catch(() => { process.exitCode = 1; });
+      interval: 30s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 15s
+      retries: 4
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

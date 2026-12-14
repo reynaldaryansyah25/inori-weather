@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import { Download } from "lucide-react";
 import {
@@ -12,75 +12,100 @@ import {
   numeric,
   zoneLabels,
 } from "@/lib/metrics";
-import type { History, Metric, Period } from "@/lib/models";
-import { useResource } from "@/lib/use-resource";
+import type { History, Metric, Observation, Period } from "@/lib/models";
+import { translateError, type Translate } from "@/lib/i18n";
+import { useWeatherHistory } from "@/lib/use-resource";
 import { PageHeading } from "./brand";
 import { useWorkspace } from "./session";
 
+function LoadingChart() {
+  const { t } = useWorkspace();
+  return <div className="chart-state">{t("loadingChart")}</div>;
+}
+
 const Chart = dynamic(() => import("./history-chart").then((m) => m.HistoryChart), {
   ssr: false,
-  loading: () => <div className="chart-state">Loading chart…</div>,
+  loading: LoadingChart,
 });
 const periods: Period[] = ["24h", "7d", "30d"];
-function statistics(metric: Metric, values: number[]) {
-  const mean = average(values);
+const periodLabels = { "24h": "periodHours", "7d": "periodWeek", "30d": "periodMonth" } as const;
+const timeLabels = { "24h": "lastHours", "7d": "lastWeek", "30d": "lastMonth" } as const;
+function statistics(metric: Metric, values: number[], t: Translate) {
   if (metric === "direction") {
     const sin = average(values.map((v) => Math.sin((v * Math.PI) / 180))) ?? 0;
     const cos = average(values.map((v) => Math.cos((v * Math.PI) / 180))) ?? 0;
     const angle =
       Math.hypot(sin, cos) < 0.0001 ? null : ((Math.atan2(sin, cos) * 180) / Math.PI + 360) % 360;
     return [
-      ["Mean bearing", angle],
-      ["Latest bearing", values.at(-1)],
-      ["Direction", angle == null ? "—" : compassPoint(angle)],
+      [t("meanBearing"), angle],
+      [t("latestBearing"), values.at(-1)],
+      [t("bearing"), angle == null ? "—" : compassPoint(angle)],
     ] as const;
   }
   const minimum = values.length ? Math.min(...values) : null;
   const maximum = values.length ? Math.max(...values) : null;
   return metric === "rain"
     ? ([
-        ["Lowest observed", minimum],
-        ["Latest observed", values.at(-1)],
-        ["Peak accumulation", maximum],
+        [t("lowestObserved"), minimum],
+        [t("latestObserved"), values.at(-1)],
+        [t("peakAccumulation"), maximum],
       ] as const)
     : ([
-        ["Minimum", minimum],
-        ["Average", mean],
-        ["Maximum", maximum],
+        [t("minimum"), minimum],
+        [t("average"), average(values)],
+        [t("maximum"), maximum],
       ] as const);
 }
 
-function RecordTable({ data, metric, error }: { data?: History; metric: Metric; error?: string }) {
-  const { profile } = useWorkspace();
+function samplingLabel(t: Translate, data?: History) {
+  if (!data) return "—";
+  return data.live_from != null ? t("liveUpdates") : t("archiveMinutes", { n: data.interval_minutes });
+}
+
+function RecordTable({
+  data,
+  records,
+  metric,
+  error,
+}: {
+  data?: History;
+  records: Observation[];
+  metric: Metric;
+  error?: string;
+}) {
+  const { profile, t } = useWorkspace();
   const zone = profile.timezone;
-  const format = display(metric, profile.units);
+  const format = display(metric, profile.units, profile.language);
   const zoneLabel = zoneLabels[zone];
   return (
     <section className="panel table-panel">
       <div className="table-header">
-        <h2>Observation records</h2>
-        <span>{data ? data.interval_minutes + "-minute samples" : "—"}</span>
+        <h2>{t("observationRecords")}</h2>
+        <span>{samplingLabel(t, data)}</span>
       </div>
       <div className="table-scroll">
         <table>
           <thead>
             <tr>
-              <th>Time ({zoneLabel})</th>
-              <th>{metrics[metric].label}</th>
-              <th>Unit</th>
+              <th>{t("timeColumn", { zone: zoneLabel })}</th>
+              <th>{t(metric)}</th>
+              <th>{t("unit")}</th>
             </tr>
           </thead>
           <tbody>
-            {data?.rows
+            {records
               .slice(-12)
               .reverse()
               .map((row) => (
                 <tr key={row.at}>
                   <td>
-                    {date(row.at, zone)} · {clock(row.at, zone)}
+                    <time dateTime={new Date(row.at * 1000).toISOString()}>
+                      {date(row.at, zone, true, profile.language)} ·{" "}
+                      {clock(row.at, zone, data?.period === "24h", profile.language)}
+                    </time>
                   </td>
                   <td className="num">{format.format(row.values[metric])}</td>
-                  <td>{format.unit || "Index"}</td>
+                  <td>{format.unit || t("unitIndex")}</td>
                 </tr>
               ))}
           </tbody>
@@ -88,12 +113,8 @@ function RecordTable({ data, metric, error }: { data?: History; metric: Metric; 
       </div>
       <footer className="table-meta">
         {data
-          ? "Latest " +
-            Math.min(data.rows.length, 12) +
-            " of " +
-            data.rows.length +
-            " samples. CSV includes the selected period."
-          : error || "Loading records…"}
+          ? t("sampleCount", { shown: Math.min(records.length, 12), total: records.length })
+          : error ? translateError(error, t) : t("loadingRecords")}
       </footer>
     </section>
   );
@@ -106,37 +127,35 @@ interface Props {
   dayError?: string;
 }
 export function HistoryPanel({ metric, selectMetric, large = false, day, dayError }: Props) {
-  const { profile, revision, snapshot } = useWorkspace();
+  const { profile, snapshot, t } = useWorkspace();
   const [period, setPeriod] = useState<Period>("24h");
   const useDay = !large && period === "24h";
-  const response = useResource<History>(
-    useDay ? null : "/weather/history?period=" + period,
-    revision,
-    60000,
-  );
+  const response = useWeatherHistory(useDay ? null : period, snapshot?.history_revision);
   const data = useDay ? day : response?.value;
   const error = useDay ? dayError : response?.error;
-  const format = display(metric, profile.units);
+  const format = display(metric, profile.units, profile.language);
   const zone = profile.timezone;
   const zoneLabel = zoneLabels[zone];
-  const values = numeric(data?.rows.map((row) => row.values[metric]) ?? []);
-  const stats = statistics(metric, values);
-  const source = data?.source ?? snapshot?.status.source;
-  const resolution = data ? data.interval_minutes + "-minute samples" : "—";
+  const records = useMemo(
+    () => data?.rows.filter((row) => Object.hasOwn(row.values, metric)) ?? [],
+    [data, metric],
+  );
+  const values = numeric(records.map((row) => row.values[metric]));
+  const stats = statistics(metric, values, t);
   function exportCsv() {
-    if (!data || !source) return;
+    if (!data) return;
     const lines = [
       ["timestamp_utc", "local_time_" + zoneLabel, "parameter", "value", "unit", "source"].join(
         ",",
       ),
-      ...data.rows.map((row) =>
+      ...records.map((row) =>
         [
           new Date(row.at * 1000).toISOString(),
-          date(row.at, zone) + " " + clock(row.at, zone),
+          date(row.at, zone) + " " + clock(row.at, zone, period === "24h"),
           metric,
           format.convert(row.values[metric])?.toFixed(format.digits) ?? "",
           format.unit,
-          source === "mock" ? "DEMO DATA" : "Ecowitt",
+          "Ecowitt",
         ].join(","),
       ),
     ];
@@ -145,7 +164,7 @@ export function HistoryPanel({ metric, selectMetric, large = false, day, dayErro
     );
     const link = document.createElement("a");
     link.href = url;
-    link.download = "inori-" + source + "-" + metric + "-" + period + ".csv";
+    link.download = "inori-" + data.source + "-" + metric + "-" + period + ".csv";
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -153,48 +172,47 @@ export function HistoryPanel({ metric, selectMetric, large = false, day, dayErro
     <>
       {large && (
         <PageHeading
-          eyebrow="Station 01 / Observations"
-          title="Historical data"
-          subtitle="Explore station measurements by parameter and period."
+          eyebrow={t("historicalHeading")}
+          title={t("historicalData")}
+          subtitle={t("historicalSubtitle")}
         >
           <button
             className="btn"
             onClick={exportCsv}
-            disabled={!values.length || !source || !!error}
+            disabled={!values.length || !!error}
           >
             <Download size={15} />
-            Export CSV
+            {t("exportCsv")}
           </button>
         </PageHeading>
       )}
       <section id="analysis" className={"panel analysis" + (large ? " large" : "")}>
         <div className="analysis-header">
           <div>
-            <h2>{large ? "Measurement history" : "Historical analysis"}</h2>
+            <h2>{t(large ? "measurementHistory" : "historicalAnalysis")}</h2>
             <p>
-              {metrics[metric].label} · Last{" "}
-              {period === "24h" ? "24 hours" : period === "7d" ? "7 days" : "30 days"}
+              {t(metric)} · {t(timeLabels[period])}
             </p>
           </div>
           <div className="controls">
             <select
-              aria-label="Weather parameter"
+              aria-label={t("weatherParameter")}
               value={metric}
               onChange={(e) => {
                 const value = e.target.value;
                 if (isMetric(value)) selectMetric(value);
               }}
             >
-              {Object.entries(metrics).map(([key, m]) => (
+              {Object.keys(metrics).filter(isMetric).map((key) => (
                 <option key={key} value={key}>
-                  {m.label}
+                  {t(key)}
                 </option>
               ))}
             </select>
-            <div className="seg" role="group" aria-label="Time range">
+            <div className="seg" role="group" aria-label={t("timeRange")}>
               {periods.map((p) => (
                 <button key={p} aria-pressed={p === period} onClick={() => setPeriod(p)}>
-                  {p}
+                  {t(periodLabels[p])}
                 </button>
               ))}
             </div>
@@ -202,14 +220,19 @@ export function HistoryPanel({ metric, selectMetric, large = false, day, dayErro
         </div>
         {error && (
           <p className="inline-error" role="alert">
-            History unavailable · {error}
+            {t("historyUnavailable")} · {translateError(error, t)}
+          </p>
+        )}
+        {data?.archive_error && (
+          <p className="inline-error" role="alert">
+            {t("archiveDelayed")} · {translateError(data.archive_error, t)}
           </p>
         )}
         <div className="analysis-body">
           <div className="chart-area">
             {data && values.length ? (
               <Chart
-                rows={data.rows}
+                rows={records}
                 metric={metric}
                 period={period}
                 units={profile.units}
@@ -217,11 +240,11 @@ export function HistoryPanel({ metric, selectMetric, large = false, day, dayErro
               />
             ) : (
               <div className="chart-state" role="status">
-                {error
-                  ? "No chart available"
+                {t(error
+                  ? "noChart"
                   : data
-                    ? "No observations for this parameter."
-                    : "Loading observations…"}
+                    ? "emptyParameter"
+                    : "loadingObservations")}
               </div>
             )}
           </div>
@@ -239,14 +262,14 @@ export function HistoryPanel({ metric, selectMetric, large = false, day, dayErro
         </div>
         <footer className="chart-foot">
           <span>
-            {resolution} · {values.length} observations
+            {samplingLabel(t, data)} · {t("observationsCount", { n: values.length })}
           </span>
           <span>
-            {source === "mock" ? "DEMO DATA" : "Station data"} · {zoneLabel}
+            {t("stationData")} · {zoneLabel}
           </span>
         </footer>
       </section>
-      {large && <RecordTable data={data} metric={metric} error={error} />}
+      {large && <RecordTable data={data} records={records} metric={metric} error={error} />}
     </>
   );
 }

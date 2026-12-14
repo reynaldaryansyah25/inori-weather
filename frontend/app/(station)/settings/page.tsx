@@ -1,16 +1,15 @@
 "use client";
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
-import { LogOut } from "lucide-react";
+import { ThemeToggle } from "@/components/appearance";
 import { PageHeading } from "@/components/brand";
 import { useWorkspace } from "@/components/session";
-import { api, demoSession, errorMessage, signOut } from "@/lib/client";
+import { api, errorMessage } from "@/lib/client";
+import { languageNames, translateError } from "@/lib/i18n";
 import type { Profile } from "@/lib/models";
 
 export default function SettingsPage() {
-  const { profile, updateProfile, snapshot } = useWorkspace();
-  const router = useRouter();
-  const [notice, setNotice] = useState("");
+  const { profile, updateProfile, snapshot, t } = useWorkspace();
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function save(e: FormEvent<HTMLFormElement>) {
@@ -18,47 +17,39 @@ export default function SettingsPage() {
     const data = new FormData(e.currentTarget);
     setBusy(true);
     setError("");
-    setNotice("");
+    setSaved(false);
     try {
       const result = await api<Profile>("/users/" + profile.id, {
         method: "PATCH",
-        body: JSON.stringify({ timezone: data.get("zone"), units: data.get("units") }),
+        body: JSON.stringify({
+          timezone: data.get("zone"),
+          units: data.get("units"),
+          language: data.get("language"),
+        }),
       });
       updateProfile(result);
-      setNotice("Preferences saved.");
+      setSaved(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
   }
-  async function logout() {
-    setBusy(true);
-    setError("");
-    try {
-      await signOut();
-      router.replace("/login");
-    } catch (err) {
-      setError(errorMessage(err));
-      setBusy(false);
-    }
-  }
   const account = [
-    ["Name", profile.full_name],
-    ["Email", profile.email],
-    ["Role", profile.role === "admin" ? "Administrator" : "Viewer"],
-    ["Session", demoSession ? "Local development" : "Supabase Auth"],
+    [t("name"), profile.full_name],
+    [t("email"), profile.email],
+    [t("role"), t(profile.role)],
   ];
   return (
     <>
       <PageHeading
-        eyebrow="Account / Preferences"
-        title="Settings"
-        subtitle="Manage your station display and account."
+        eyebrow={t("accountPreferences")}
+        title={t("settings")}
+        subtitle={t("settingsSubtitle")}
       />
       <div className="settings-grid">
         <section className="panel settings-panel">
-          <h2>Account information</h2>
+          <h2>{t("accountInformation")}</h2>
           <dl>
             {account.map(([key, value]) => (
               <div className="settings-row" key={key}>
@@ -67,35 +58,45 @@ export default function SettingsPage() {
               </div>
             ))}
           </dl>
-          <button className="btn" disabled={busy} onClick={logout}>
-            <LogOut size={14} />
-            Sign out
-          </button>
         </section>
         <section className="panel settings-panel">
-          <h2>Display preferences</h2>
+          <h2>{t("displayPreferences")}</h2>
+          <div className="theme-setting">
+            <span>{t("colorTheme")}</span>
+            <ThemeToggle language={profile.language} />
+          </div>
           <form onSubmit={save}>
             <label className="field">
-              Measurement units
-              <select name="units" defaultValue={profile.units}>
-                <option value="metric">Metric · °C, km/h, mm, hPa</option>
-                <option value="imperial">Imperial · °F, mph, in, inHg</option>
+              {t("language")}
+              <select name="language" defaultValue={profile.language}>
+                {Object.entries(languageNames).map(([language, name]) => (
+                  <option key={language} value={language} lang={language}>
+                    {name}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="field">
-              Display time zone
+              {t("measurementUnits")}
+              <select name="units" defaultValue={profile.units}>
+                <option value="metric">{t("metric")} · °C, km/h, mm, hPa</option>
+                <option value="imperial">{t("imperial")} · °F, mph, in, inHg</option>
+              </select>
+            </label>
+            <label className="field">
+              {t("displayTimeZone")}
               <select name="zone" defaultValue={profile.timezone}>
-                <option value="Asia/Jakarta">Jakarta · WIB (UTC+7)</option>
-                <option value="Asia/Tokyo">Tokyo · JST (UTC+9)</option>
+                <option value="Asia/Jakarta">{t("jakarta")} · WIB (UTC+7)</option>
+                <option value="Asia/Tokyo">{t("tokyo")} · JST (UTC+9)</option>
                 <option value="UTC">UTC</option>
               </select>
             </label>
             <button className="btn primary" disabled={busy}>
-              Save preferences
+              {t("savePreferences")}
             </button>
-            {notice && (
+            {saved && (
               <span className="saved" role="status">
-                {notice}
+                {t("preferencesSaved")}
               </span>
             )}
           </form>
@@ -103,23 +104,16 @@ export default function SettingsPage() {
       </div>
       {error && (
         <p className="inline-error" role="alert">
-          {error}
+          {translateError(error, t)}
         </p>
       )}
       <section className="panel settings-panel integration">
-        <h2>Station connection</h2>
+        <h2>{t("stationConnection")}</h2>
         <dl>
           {[
-            [
-              "Data source",
-              snapshot
-                ? snapshot.status.source === "mock"
-                  ? "DEMO DATA · Simulation"
-                  : "Ecowitt Cloud API v3"
-                : "Unavailable",
-            ],
-            ["Polling interval", snapshot ? snapshot.status.poll_seconds + " seconds" : "—"],
-            ["Weather storage", "In-memory cache"],
+            [t("dataSource"), snapshot ? "Ecowitt Cloud API v3" : t("unavailable")],
+            [t("ecowittPolling"), snapshot ? t("seconds", { n: snapshot.status.poll_seconds }) : "—"],
+            [t("weatherStorage"), t("memoryCache")],
           ].map(([key, value]) => (
             <div key={key} className="settings-row">
               <dt>{key}</dt>

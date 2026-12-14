@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "./client";
+import type { History, Period } from "./models";
 
 interface Result<T> {
   key: string;
@@ -35,4 +36,12 @@ export function useResource<T>(path: string | null, revision = 0, poll = 0) {
     };
   }, [path, revision, poll]);
   return result?.key === path ? result : undefined;
+}
+
+export function useWeatherHistory(period: Period | null, liveRevision = 0) {
+  return useResource<History>(
+    period && "/weather/history?period=" + period,
+    period === "24h" ? liveRevision : 0,
+    60_000,
+  );
 }

@@ -1,58 +1,134 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ChartNoAxesCombined,
   ChevronRight,
+  ChevronUp,
   LayoutDashboard,
+  LogOut,
   Menu,
   Settings,
   Users,
 } from "lucide-react";
-import { ApiError, api, demoSession, errorMessage } from "@/lib/client";
+import { ApiError, api, errorMessage, signOut } from "@/lib/client";
+import { translateError, translator } from "@/lib/i18n";
 import { clock } from "@/lib/metrics";
-import type { Profile, Snapshot } from "@/lib/models";
-import { useResource } from "@/lib/use-resource";
+import type { Profile } from "@/lib/models";
+import { useCurrentWeather } from "@/lib/use-current-weather";
 import { useWallClock } from "@/lib/use-wall-clock";
 import { Brand } from "./brand";
-import { AppearanceSwitch } from "./appearance";
 import { WorkspaceContext, useWorkspace } from "./session";
 
 const pages = [
-  { url: "/", label: "Dashboard", Icon: LayoutDashboard },
-  { url: "/history", label: "Historical data", Icon: ChartNoAxesCombined },
-  { url: "/users", label: "User management", Icon: Users },
-  { url: "/settings", label: "Settings", Icon: Settings },
-];
+  { url: "/", label: "dashboard", Icon: LayoutDashboard },
+  { url: "/history", label: "historicalData", Icon: ChartNoAxesCombined },
+  { url: "/users", label: "userManagement", Icon: Users },
+  { url: "/settings", label: "settings", Icon: Settings },
+] as const;
 function Clocks() {
   const now = useWallClock();
+  const { profile } = useWorkspace();
   return (
     <div className="timezone">
       {(["Asia/Jakarta", "Asia/Tokyo"] as const).map((zone, i) => (
         <div className="zone" key={zone}>
           <span>{i ? "JST" : "WIB"}</span>
-          <strong>{now ? clock(now, zone, true) : "--:--:--"}</strong>
+          <strong>{now ? clock(now, zone, true, profile.language) : "--:--:--"}</strong>
         </div>
       ))}
     </div>
   );
 }
-function StationSidebar({
-  open,
-  close,
-  simulated,
-}: {
-  open: boolean;
-  close: () => void;
-  simulated: boolean;
-}) {
-  const { profile } = useWorkspace();
+function ProfileActions() {
+  const router = useRouter();
+  const { profile, t } = useWorkspace();
+  const wrapper = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!expanded) return;
+    function dismiss(event: PointerEvent) {
+      if (event.target instanceof Node && !wrapper.current?.contains(event.target)) {
+        setExpanded(false);
+      }
+    }
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [expanded]);
+
+  async function logout() {
+    if (isSigningOut) return;
+    setIsSigningOut(true);
+    setError("");
+    try {
+      await signOut();
+      router.replace("/login");
+    } catch (err) {
+      setError(errorMessage(err));
+      setIsSigningOut(false);
+    }
+  }
+
+  return (
+    <div
+      ref={wrapper}
+      className="profile-control"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !expanded) return;
+        event.stopPropagation();
+        setExpanded(false);
+        trigger.current?.focus();
+      }}
+    >
+      <button
+        ref={trigger}
+        type="button"
+        className="profile-btn"
+        aria-expanded={expanded}
+        aria-controls="profile-actions"
+        onClick={() => setExpanded((open) => !open)}
+      >
+        <span className="avatar" aria-hidden="true">
+          {profile.full_name
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0])
+            .join("")}
+        </span>
+        <span className="profile-label">
+          <b>{profile.full_name}</b>
+          <small>
+            {t(profile.role)}
+          </small>
+        </span>
+        <ChevronUp size={14} aria-hidden="true" />
+      </button>
+      <div id="profile-actions" className="profile-actions" hidden={!expanded}>
+        <button type="button" aria-disabled={isSigningOut} onClick={logout}>
+          <LogOut size={15} aria-hidden="true" />
+          {t(isSigningOut ? "signingOut" : "signOut")}
+        </button>
+        {error && <p className="profile-error" role="alert">{translateError(error, t)}</p>}
+      </div>
+    </div>
+  );
+}
+
+function StationSidebar({ open, close }: { open: boolean; close: () => void }) {
+  const { profile, t } = useWorkspace();
   const path = usePathname();
   function links(start: number, end: number) {
     return pages
       .slice(start, end)
-      .filter((p) => p.url !== "/users" || profile?.role === "admin")
+      .filter((p) => p.url !== "/users" || profile.role === "admin")
       .map(({ url, label, Icon }) => (
         <Link
           key={url}
@@ -62,51 +138,28 @@ function StationSidebar({
           aria-current={path === url ? "page" : undefined}
         >
           <Icon size={17} />
-          {label}
+          {t(label)}
         </Link>
       ));
   }
   return (
     <aside id="navigation" className={"sidebar" + (open ? " open" : "")}>
       <Brand />
-      <div className="section-label">Monitoring</div>
-      <nav aria-label="Monitoring">{links(0, 2)}</nav>
-      <div className="section-label">{profile.role === "admin" ? "Administration" : "Account"}</div>
-      <nav aria-label="Account">{links(2, 4)}</nav>
+      <div className="section-label">{t("monitoring")}</div>
+      <nav aria-label={t("monitoring")}>{links(0, 2)}</nav>
+      <div className="section-label">{t(profile.role === "admin" ? "administration" : "account")}</div>
+      <nav aria-label={t("account")}>{links(2, 4)}</nav>
       <div className="station-card">
-        <div className="label">Weather station</div>
+        <div className="label">{t("weatherStation")}</div>
         <div className="station-id">
           <span className="dot" />
-          Station 01
+          {t("stationName")}
         </div>
         <p>PT Inori Asa Karya</p>
-        <p>{simulated ? "GW1100 / WS69 · simulated" : "Ecowitt Cloud API v3"}</p>
+        <p>Ecowitt Cloud API v3</p>
       </div>
       <div className="sidebar-bottom">
-        <AppearanceSwitch />
-        {(simulated || demoSession) && (
-          <div className="demo-notice">
-            <strong>{simulated ? "DEMO DATA" : "DEVELOPMENT SESSION"}</strong>
-            {simulated ? "Simulated station observations." : "Local development account."}
-          </div>
-        )}
-        <Link href="/settings" onClick={close} className="profile-btn">
-          <span className="avatar">
-            {profile.full_name
-              .split(/\s+/)
-              .slice(0, 2)
-              .map((x) => x[0])
-              .join("")}
-          </span>
-          <span>
-            <b>{profile.full_name}</b>
-            <small>
-              {profile.role === "admin" ? "Administrator" : "Viewer"}
-              {demoSession && " · Demo"}
-            </small>
-          </span>
-          <ChevronRight size={14} />
-        </Link>
+        <ProfileActions />
       </div>
     </aside>
   );
@@ -116,9 +169,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [profile, setProfile] = useState<Profile>();
   const [error, setError] = useState("");
-  const [revision, refresh] = useState(0);
+  const [profileAttempt, retryProfile] = useState(0);
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
+  const language = profile?.language ?? "en";
+  const t = useMemo(() => translator(language), [language]);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    return () => {
+      document.documentElement.lang = "en";
+    };
+  }, [language]);
   useEffect(() => {
     let active = true;
     const expired = () => {
@@ -144,7 +205,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       active = false;
       window.removeEventListener("inori-session-ended", expired);
     };
-  }, [router, revision]);
+  }, [router, profileAttempt]);
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -152,67 +213,58 @@ export function Shell({ children }: { children: React.ReactNode }) {
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [close]);
-  const current = useResource<Snapshot>(profile ? "/weather/current" : null, revision, 60000);
+  const current = useCurrentWeather(Boolean(profile));
   if (!profile)
     return (
       <main className="center-state">
         <Brand />
         {error ? (
           <>
-            <p role="alert">{error}</p>
-            <button className="btn" onClick={() => refresh((v) => v + 1)}>
-              Retry
+            <p role="alert">{translateError(error, t)}</p>
+            <button className="btn" onClick={() => retryProfile((v) => v + 1)}>
+              {t("retry")}
             </button>
-            <Link href="/login">Sign in</Link>
+            <Link href="/login">{t("signIn")}</Link>
           </>
         ) : (
-          <p role="status">Opening station…</p>
+          <p role="status">{t("openingStation")}</p>
         )}
       </main>
     );
-  const simulated = current?.value?.status.source === "mock";
   const active = pages.find((p) => p.url === path);
 
   return (
     <WorkspaceContext.Provider
       value={{
         profile,
+        t,
         updateProfile: setProfile,
-        revision,
         snapshot: current?.value,
         weatherError: current?.error,
       }}
     >
       <div className="shell">
-        <StationSidebar open={open} close={close} simulated={simulated} />
-        {open && <button className="shade" aria-label="Close navigation" onClick={close} />}
+        <StationSidebar open={open} close={close} />
+        {open && <button className="shade" aria-label={t("closeNavigation")} onClick={close} />}
         <div className="main">
           <header className="topbar">
             <button
               className="menu-btn"
               aria-controls="navigation"
-              aria-label="Open navigation"
+              aria-label={t("openNavigation")}
               aria-expanded={open}
               onClick={() => setOpen((v) => !v)}
             >
               <Menu size={17} />
             </button>
             <div className="breadcrumb">
-              <span>Weather monitoring</span>
+              <span>{t("weatherMonitoring")}</span>
               <ChevronRight size={12} />
-              <b>{active?.label}</b>
+              <b>{active && t(active.label)}</b>
             </div>
             <Clocks />
           </header>
-          <main className="content">
-            {simulated && <span className="mobile-demo">DEMO DATA</span>}
-            {error && (
-              <p className="error" role="alert">
-                {error}
-              </p>
-            )}
-            {children}
-          </main>
+          <main className="content">{children}</main>
         </div>
       </div>
     </WorkspaceContext.Provider>

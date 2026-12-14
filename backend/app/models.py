@@ -1,13 +1,22 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 Period = Literal["24h", "7d", "30d"]
 Role = Literal["admin", "viewer"]
 Zone = Literal["Asia/Jakarta", "Asia/Tokyo", "UTC"]
 Units = Literal["metric", "imperial"]
-Source = Literal["mock", "ecowitt"]
+Language = Literal["en", "id", "ja"]
+Source = Literal["ecowitt"]
 
 
 Metric = Literal[
@@ -42,6 +51,8 @@ class History(BaseModel):
     period: Period
     interval_minutes: int
     rows: list[Observation]
+    live_from: int | None = None
+    archive_error: str | None = None
 
 
 class StationStatus(BaseModel):
@@ -56,6 +67,7 @@ class StationStatus(BaseModel):
 class Snapshot(BaseModel):
     reading: Current | None
     status: StationStatus
+    history_revision: int = 0
 
 
 class Profile(BaseModel):
@@ -66,23 +78,26 @@ class Profile(BaseModel):
     is_active: bool = True
     timezone: Zone = "Asia/Jakarta"
     units: Units = "metric"
+    language: Language = "en"
 
 
 class Login(BaseModel):
     email: EmailStr
-    password: SecretStr
+    password: SecretStr = Field(min_length=1, max_length=128)
 
 
 class NewUser(Login):
     full_name: str = Field(min_length=1, max_length=100)
     role: Role = "viewer"
 
-    @field_validator("password")
-    @classmethod
-    def password_length(cls, value: SecretStr) -> SecretStr:
-        if not 10 <= len(value.get_secret_value()) <= 128:
-            raise ValueError("Use a password of 10–128 characters")
-        return value
+    @model_validator(mode="after")
+    def validate_password(self):
+        password = self.password.get_secret_value()
+        if len(password) < 12 or password.strip().casefold() == self.email.casefold():
+            raise ValueError(
+                "Use at least 12 characters and a password different from the email."
+            )
+        return self
 
     @field_validator("full_name")
     @classmethod
@@ -98,3 +113,4 @@ class UserPatch(BaseModel):
     is_active: bool | None = None
     timezone: Zone | None = None
     units: Units | None = None
+    language: Language | None = None

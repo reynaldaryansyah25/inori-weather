@@ -4,16 +4,16 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from psycopg import OperationalError
+from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 
-from .auth import SupabaseAccounts
+from .auth import SESSION_COOKIE, PostgresAccounts
 from .config import Config
-from .demo import DemoAccounts
 from .ecowitt import EcowittClient, WeatherError
-from .mock import MockWeather
 from .models import (
     History,
     Login,
@@ -26,16 +26,15 @@ from .models import (
 )
 from .weather import WeatherService
 
-bearer = HTTPBearer(auto_error=False)
-Token = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
 
-
-async def active_user(request: Request, credentials: Token) -> Profile:
-    if not credentials:
+async def active_user(request: Request, response: Response) -> Profile:
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token or len(token) != 43:
         raise HTTPException(401, "Sign in to continue.")
-    user = await request.app.state.accounts.identify(credentials.credentials)
+    user = await request.app.state.accounts.identify(token)
     if not user.is_active:
         raise HTTPException(403, "Your account is inactive.")
+    response.headers["Cache-Control"] = "no-store"
     return user
 
 
@@ -48,22 +47,38 @@ def administrator(user: ActiveUser) -> Profile:
     return user
 
 
-def create_app(
-    demo: DemoAccounts | None = None, config: Config | None = None
-) -> FastAPI:
+def same_origin_write(
+    x_requested_with: Annotated[str | None, Header()] = None,
+) -> None:
+    if x_requested_with != "XMLHttpRequest":
+        raise HTTPException(403, "A same-origin request is required.")
+
+
+def create_app(config: Config | None = None) -> FastAPI:
     settings = config or Config()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        async with httpx.AsyncClient(timeout=12) as http:
-            provider = (
-                MockWeather()
-                if settings.weather_provider == "mock"
-                else EcowittClient(settings, http)
-            )
-            weather = WeatherService(settings, provider)
+        pool = AsyncConnectionPool(
+            open=False,
+            min_size=1,
+            max_size=8,
+            timeout=5,
+            kwargs={
+                "host": settings.database_host,
+                "dbname": settings.database_name,
+                "user": settings.database_user,
+                "password": settings.database_password.get_secret_value(),
+                "row_factory": dict_row,
+            },
+        )
+        async with pool, httpx.AsyncClient(timeout=12) as http:
+            await pool.wait(timeout=15)
+            accounts = PostgresAccounts(pool, settings)
+            await accounts.bootstrap()
+            weather = WeatherService(settings, EcowittClient(settings, http))
             app.state.weather = weather
-            app.state.accounts = demo or SupabaseAccounts(settings, http)
+            app.state.accounts = accounts
             task = asyncio.create_task(weather.poll())
             try:
                 yield
@@ -85,20 +100,52 @@ def create_app(
     async def weather_error(request, exc):
         return JSONResponse(status_code=503, content={"detail": str(exc)})
 
-    if demo is not None:
+    @app.exception_handler(OperationalError)
+    async def database_error(request, exc):
+        return JSONResponse(
+            status_code=503, content={"detail": "Account service is unavailable."}
+        )
 
-        @app.post("/api/demo/login")
-        async def demo_login(login: Login):
-            return {"access_token": demo.login(login)}
+    @app.post("/api/auth/login", dependencies=[Depends(same_origin_write)])
+    async def login(payload: Login, request: Request, response: Response) -> Profile:
+        profile, token = await request.app.state.accounts.sign_in(
+            payload, request.cookies.get(SESSION_COOKIE)
+        )
+        response.set_cookie(
+            SESSION_COOKIE,
+            token,
+            max_age=settings.session_hours * 3600,
+            path="/api",
+            secure=settings.session_cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return profile
 
-        @app.post("/api/demo/logout", status_code=204)
-        async def demo_logout(credentials: Token):
-            if credentials:
-                demo.sessions.pop(credentials.credentials, None)
+    @app.post(
+        "/api/auth/logout", status_code=204, dependencies=[Depends(same_origin_write)]
+    )
+    async def logout(request: Request, response: Response):
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            await request.app.state.accounts.sign_out(token)
+        response.delete_cookie(
+            SESSION_COOKIE,
+            path="/api",
+            secure=settings.session_cookie_secure,
+            httponly=True,
+            samesite="strict",
+        )
 
     @app.get("/api/weather/current", dependencies=[Depends(active_user)])
-    async def current(request: Request) -> Snapshot:
-        return request.app.state.weather.snapshot()
+    async def current(
+        request: Request, after_attempt: Annotated[int | None, Query(ge=0)] = None
+    ) -> Snapshot:
+        weather = request.app.state.weather
+        if after_attempt is not None:
+            return await weather.wait_for_snapshot(after_attempt)
+        return weather.snapshot()
 
     @app.get("/api/weather/status", dependencies=[Depends(active_user)])
     async def status(request: Request) -> StationStatus:
@@ -116,11 +163,15 @@ def create_app(
     async def users(request: Request) -> list[Profile]:
         return await request.app.state.accounts.list_users()
 
-    @app.post("/api/users", status_code=201, dependencies=[Depends(administrator)])
+    @app.post(
+        "/api/users",
+        status_code=201,
+        dependencies=[Depends(same_origin_write), Depends(administrator)],
+    )
     async def create(request: Request, payload: NewUser) -> Profile:
         return await request.app.state.accounts.create(payload)
 
-    @app.patch("/api/users/{user_id}")
+    @app.patch("/api/users/{user_id}", dependencies=[Depends(same_origin_write)])
     async def update(
         request: Request, user_id: UUID, payload: UserPatch, user: ActiveUser
     ) -> Profile:

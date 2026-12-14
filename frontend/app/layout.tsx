@@ -3,11 +3,11 @@ import { cookies } from "next/headers";
 import { AppearanceProvider } from "@/components/appearance";
 import "./globals.css";
 export const metadata: Metadata = {
-  title: "INORI / Weather Station",
+  title: "Inori Weather",
   description: "PT Inori Asa Karya station observations.",
 };
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const initial = (await cookies()).get("inori-theme")?.value === "light" ? "light" : "dark";
+  const initial = (await cookies()).get("inori-theme")?.value === "dark" ? "dark" : "light";
   return (
     <html lang="en" data-theme={initial}>
       <body>

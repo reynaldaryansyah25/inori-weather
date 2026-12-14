@@ -1,4 +1,5 @@
-import type { Metric, Units, Zone } from "./models";
+import { locales, translator } from "./i18n";
+import type { Language, Metric, Units, Zone } from "./models";
 
 type Quantity =
   | "temperature"
@@ -23,41 +24,49 @@ const quantities = {
 } as const;
 
 interface Definition {
-  label: string;
   quantity: Quantity;
   colorToken: string;
 }
 export const metrics = {
-  temperature: { label: "Outdoor temperature", quantity: "temperature", colorToken: "--amber" },
-  humidity: { label: "Outdoor humidity", quantity: "humidity", colorToken: "--blue" },
-  wind: { label: "Wind speed", quantity: "speed", colorToken: "--cyan" },
-  gust: { label: "Wind gust", quantity: "speed", colorToken: "--cyan" },
-  direction: { label: "Wind direction", quantity: "direction", colorToken: "--cyan" },
-  rain: { label: "Rainfall since midnight", quantity: "rain", colorToken: "--blue" },
-  rate: { label: "Rain rate", quantity: "rate", colorToken: "--blue" },
-  indoor: { label: "Indoor temperature", quantity: "temperature", colorToken: "--purple" },
-  indoorHumidity: { label: "Indoor humidity", quantity: "humidity", colorToken: "--purple" },
-  pressure: { label: "Relative pressure", quantity: "pressure", colorToken: "--green" },
-  absolute: { label: "Absolute pressure", quantity: "pressure", colorToken: "--green" },
-  solar: { label: "Solar irradiance", quantity: "solar", colorToken: "--amber" },
-  uv: { label: "UV index", quantity: "uv", colorToken: "--amber" },
-  dew: { label: "Dew point", quantity: "temperature", colorToken: "--amber" },
+  temperature: { quantity: "temperature", colorToken: "--chart-outdoor" },
+  humidity: { quantity: "humidity", colorToken: "--chart-outdoor" },
+  wind: { quantity: "speed", colorToken: "--chart-wind" },
+  gust: { quantity: "speed", colorToken: "--chart-wind" },
+  direction: { quantity: "direction", colorToken: "--chart-wind" },
+  rain: { quantity: "rain", colorToken: "--chart-rain" },
+  rate: { quantity: "rate", colorToken: "--chart-rain" },
+  indoor: { quantity: "temperature", colorToken: "--chart-indoor" },
+  indoorHumidity: { quantity: "humidity", colorToken: "--chart-indoor" },
+  pressure: { quantity: "pressure", colorToken: "--chart-pressure" },
+  absolute: { quantity: "pressure", colorToken: "--chart-pressure" },
+  solar: { quantity: "solar", colorToken: "--chart-solar" },
+  uv: { quantity: "uv", colorToken: "--chart-solar" },
+  dew: { quantity: "temperature", colorToken: "--chart-outdoor" },
 } satisfies Record<Metric, Definition>;
 
-export function display(metric: Metric, units: Units) {
+export function display(metric: Metric, units: Units, language: Language = "en") {
   const quantity = metrics[metric].quantity;
   const [metricUnit, imperialUnit, precision, factor, offset] = quantities[quantity];
   const imperial = units === "imperial";
   const digits =
     imperial && ["rain", "rate", "pressure"].includes(quantity) ? 2 : Number(precision);
+  const formatter = new Intl.NumberFormat(locales[language], {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+    useGrouping: false,
+  });
   function convert(value: number | null | undefined) {
     return value == null ? null : imperial ? value * factor + offset : value;
+  }
+  function formatNumber(value: number | null) {
+    return value == null ? "—" : formatter.format(value);
   }
   return {
     unit: imperial ? imperialUnit : metricUnit,
     digits,
     convert,
-    format: (value: number | null | undefined) => convert(value)?.toFixed(digits) ?? "—",
+    format: (value: number | null | undefined) => formatNumber(convert(value)),
+    formatNumber,
   };
 }
 export const zoneLabels: Record<Zone, string> = {
@@ -70,25 +79,29 @@ export function stationDayStart(seconds: number) {
   return Math.floor((seconds + wibOffset) / 86400) * 86400 - wibOffset;
 }
 
-export function observationAge(elapsedSeconds: number) {
+export function observationAge(elapsedSeconds: number, language: Language) {
   const minutes = Math.floor(elapsedSeconds / 60);
-  if (elapsedSeconds < -60) return "Station clock ahead";
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ${minutes % 60} min ago`;
-  const days = Math.floor(minutes / 1440);
-  return `${days} ${days === 1 ? "day" : "days"} ago`;
+  const t = translator(language);
+  if (elapsedSeconds < -60) return t("clockAhead");
+  if (minutes < 1) return t("justNow");
+  const relative = new Intl.RelativeTimeFormat(locales[language], { style: "short" });
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  if (minutes < 1440) {
+    return t("hoursAgo", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+  }
+  return relative.format(-Math.floor(minutes / 1440), "day");
 }
-export function clock(at: number, zone: Zone, seconds = false) {
-  return new Intl.DateTimeFormat("en-GB", {
+export function clock(at: number, zone: Zone, seconds = false, language: Language = "en") {
+  return new Intl.DateTimeFormat(locales[language], {
     timeZone: zone,
     hour: "2-digit",
     minute: "2-digit",
+    hourCycle: "h23",
     ...(seconds ? { second: "2-digit" } : {}),
   }).format(at * 1000);
 }
-export function date(at: number, zone: Zone, year = true) {
-  return new Intl.DateTimeFormat("en-GB", {
+export function date(at: number, zone: Zone, year = true, language: Language = "en") {
+  return new Intl.DateTimeFormat(locales[language], {
     timeZone: zone,
     day: "2-digit",
     month: "short",

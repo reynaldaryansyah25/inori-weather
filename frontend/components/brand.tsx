@@ -1,17 +1,21 @@
-import { Sunset } from "lucide-react";
+import Image from "next/image";
+
 export function Brand() {
   return (
     <div className="brand">
-      <span className="brand-mark">
-        <Sunset size={24} />
-      </span>
-      <div>
-        <div className="brand-title">INORI</div>
-        <div className="brand-sub">WEATHER SYSTEM</div>
-      </div>
+      <Image
+        className="brand-logo"
+        src="/inori-logo.webp"
+        alt="PT Inori Asa Karya"
+        width={420}
+        height={420}
+        loading="eager"
+        unoptimized
+      />
     </div>
   );
 }
+
 export function PageHeading({
   eyebrow,
   title,

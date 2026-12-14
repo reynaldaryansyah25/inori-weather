@@ -1,12 +1,15 @@
+# Local configuration and database backups
+.env*
+!.env.example
+*.dump
+
+# Next.js and TypeScript
 node_modules/
 .next/
+next-env.d.ts
+*.tsbuildinfo
+
+# Python
 .venv/
 __pycache__/
 *.py[cod]
-*.tsbuildinfo
-.env*
-!.env.example
-.aislop/
-.playwright-mcp/
-.ruff_cache/
-.vercel/

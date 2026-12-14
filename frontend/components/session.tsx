@@ -1,11 +1,12 @@
 "use client";
 import { createContext, useContext } from "react";
+import type { Translate } from "@/lib/i18n";
 import type { Profile, Snapshot } from "@/lib/models";
 
-export interface Workspace {
+interface Workspace {
   profile: Profile;
+  t: Translate;
   updateProfile: (p: Profile) => void;
-  revision: number;
   snapshot?: Snapshot;
   weatherError?: string;
 }
